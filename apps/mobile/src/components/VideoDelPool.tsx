@@ -1,22 +1,21 @@
 import React, { createContext, useCallback, useContext, useEffect, useState, useSyncExternalStore } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
-import Feather from '@expo/vector-icons/Feather';
 import { useEventListener } from 'expo';
 import { Image as ExpoImage } from 'expo-image';
 import { VideoView, type VideoPlayer } from 'expo-video';
 
+import { CirculoDePlay } from '@/components/CirculoDePlay';
 import { VideoProgress } from '@/components/VideoProgress';
 import {
+  crearAlmacenDelPool,
   ranuraDeLaCelda,
-  usePoolDeReproductores,
+  useMotorDelPool,
+  type AlmacenDelPool,
+  type OpcionesDelPool,
   type PoolDeReproductores,
 } from '@/hooks/usePoolDeReproductores';
 import { perfMark } from '@/lib/perf';
-import { palette } from '@/theme/tokens';
 import { useTranslation } from '@/i18n/useTranslation';
-
-// Superficie de video: siempre la paleta oscura, como el resto del muro.
-const media = palette('dark');
 
 /**
  * El pool del muro, para las celdas. El valor es un objeto ESTABLE: el
@@ -24,19 +23,40 @@ const media = palette('dark');
  */
 const ContextoDelPool = createContext<PoolDeReproductores | null>(null);
 
-/** Monta el pool de tres reproductores y se lo da a las celdas de debajo. */
+/**
+ * El pool del muro para las celdas de debajo.
+ *
+ * El almacen es estable y vive siempre; los TRES reproductores (el motor)
+ * solo existen mientras este feed se ve. Inicio monta «Para ti» y «Siguiendo»
+ * a la vez, y el que no se ve tiene que quedarse con cero reproductores, como
+ * el muro de antes. El motor va DETRAS de la lista y en su propio hueco, asi
+ * que montarlo o quitarlo no vuelve a montar la lista.
+ */
 export function ProveedorDelPool({
   children,
   refDelPool,
+  activo,
   ...opciones
-}: Parameters<typeof usePoolDeReproductores>[0] & {
+}: OpcionesDelPool & {
   children: React.ReactNode;
-  /** Para que el muro (por encima del proveedor) pueda adelantar el actual. */
+  /** El feed se esta viendo (su pestana). Sin eso, no hay reproductores. */
+  activo: boolean;
+  /** Para que el muro (por encima del proveedor) pueda adelantar y asentar el actual. */
   refDelPool?: React.MutableRefObject<PoolDeReproductores | null>;
 }) {
-  const pool = usePoolDeReproductores(opciones);
-  if (refDelPool) refDelPool.current = pool;
-  return <ContextoDelPool.Provider value={pool}>{children}</ContextoDelPool.Provider>;
+  const [almacen] = useState(crearAlmacenDelPool);
+  if (refDelPool) refDelPool.current = almacen;
+  return (
+    <ContextoDelPool.Provider value={almacen}>
+      {children}
+      {activo ? <MotorDelPool almacen={almacen} {...opciones} /> : null}
+    </ContextoDelPool.Provider>
+  );
+}
+
+function MotorDelPool({ almacen, ...opciones }: OpcionesDelPool & { almacen: AlmacenDelPool }) {
+  useMotorDelPool(almacen, opciones);
+  return null;
 }
 
 type Props = {
@@ -63,7 +83,8 @@ export function VideoDelPool(props: Props) {
   const ranura = useSyncExternalStore(suscribir, () => (pool ? ranuraDeLaCelda(pool, props.id, props.uri) : -1));
   const esActual = useSyncExternalStore(suscribir, () => pool?.idActivo() === props.id);
 
-  if (!pool || ranura < 0) return <Poster {...props} />;
+  const player = pool && ranura >= 0 ? pool.reproductor(ranura) : null;
+  if (!pool || !player) return <Poster {...props} />;
   return (
     <CapaConReproductor
       // Un VideoView por (ranura, video). Cambiar el `player` de un VideoView
@@ -72,7 +93,7 @@ export function VideoDelPool(props: Props) {
       key={`${ranura}|${props.id}|${props.uri}`}
       {...props}
       pool={pool}
-      player={pool.reproductor(ranura)}
+      player={player}
       esActual={esActual}
     />
   );
@@ -98,7 +119,6 @@ function CapaConReproductor({
   ...props
 }: Props & { pool: PoolDeReproductores; player: VideoPlayer; esActual: boolean }) {
   const { t } = useTranslation();
-  const [conImagen, setConImagen] = useState(false);
   const [reproduciendo, setReproduciendo] = useState(() => {
     try {
       return player.playing;
@@ -106,6 +126,12 @@ function CapaConReproductor({
       return false;
     }
   });
+  /*
+    Si la vista se vuelve a montar con un reproductor que ya tiene imagen (la
+    celda se recicla, o vuelve el mismo video), su `onFirstFrameRender` no se
+    repite: el poster se quedaria encima de un video que ya se ve.
+  */
+  const [conImagen, setConImagen] = useState(() => reproduciendo || pool.tieneFotograma(props.id));
   /*
     La persona pauso ESTE video con un toque. Solo decide si se ensena el
     circulo de play: en un muro que reproduce solo, sobra mientras arranca.
@@ -122,10 +148,8 @@ function CapaConReproductor({
     if (isPlaying) setConImagen(true);
   });
 
-  const alternar = useCallback(() => {
-    setPausaAMano(reproduciendo);
-    pool.alternar();
-  }, [pool, reproduciendo]);
+  // La pausa a mano la decide el pool (la misma regla para el toque y el circulo).
+  const alternar = useCallback(() => setPausaAMano(pool.alternar()), [pool]);
 
   const buscar = useCallback(
     (segundos: number) => {
@@ -166,11 +190,9 @@ function CapaConReproductor({
             accessibilityRole="button"
             accessibilityLabel={reproduciendo ? t('video.pause') : t('video.play')}
           >
-            {!reproduciendo && pausaAMano ? (
+            {pausaAMano ? (
               <View style={styles.centrado} pointerEvents="none">
-                <View style={[styles.circulo, { backgroundColor: media.overlay, borderColor: media.text }]}>
-                  <Feather name="play" size={30} color={media.text} />
-                </View>
+                <CirculoDePlay />
               </View>
             ) : null}
           </Pressable>
@@ -183,12 +205,4 @@ function CapaConReproductor({
 
 const styles = StyleSheet.create({
   centrado: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
-  circulo: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-  },
 });

@@ -243,6 +243,31 @@ export function FeedVerticalDeVideos({
     if (pool.current?.activarYa(destino)) anticipado.current = destino;
     else setIndiceActivo(destino);
   }, []);
+  /*
+    LA PAGINA ASENTADA MANDA. Lo adelantado al soltar es una apuesta; si la
+    lista acaba en otra pagina (arrastrar mas de media y lanzar hacia atras),
+    el pool para lo adelantado y pone el de verdad. Se llama al pool aunque
+    el indice de React no cambie: en ese caso `setIndiceActivo` no hace nada y
+    sin esto seguiria sonando un video fuera de pantalla.
+  */
+  const asentarEnPool = useCallback((indice: number) => {
+    if (!CON_POOL) return;
+    anticipado.current = null;
+    pool.current?.asentar(indice);
+  }, []);
+  const alTerminarInercia = useCallback(
+    (evento: NativeSyntheticEvent<NativeScrollEvent>) => {
+      coordinador.finDeInercia();
+      if (!CON_POOL) return;
+      const { altoDePagina, total } = paraSoltar.current;
+      const y = evento.nativeEvent.contentOffset?.y;
+      if (!(altoDePagina > 0) || total <= 0 || typeof y !== 'number') return;
+      const indice = Math.min(Math.max(Math.round(y / altoDePagina), 0), total - 1);
+      asentarEnPool(indice);
+      setIndiceActivo(indice);
+    },
+    [coordinador, asentarEnPool],
+  );
   const alSoltar = useCallback(
     (evento: NativeSyntheticEvent<NativeScrollEvent>) => {
       coordinador.finDeArrastre();
@@ -319,6 +344,7 @@ export function FeedVerticalDeVideos({
       const primero = viewableItems[0];
       if (!primero || typeof primero.index !== 'number') return;
       setIndiceActivo(primero.index);
+      asentarEnPool(primero.index);
 
       const id = primero.item?.id;
       if (!id || videoEnPantalla.current?.id === id) return;
@@ -548,10 +574,10 @@ export function FeedVerticalDeVideos({
           // lista. Funciones estables, sin estado ni render. Mientras dura el
           // gesto (arrastre + inercia) los vecinos dejan de pedir mas datos.
           onScrollBeginDrag={alEmpezarArrastre}
-        onScroll={CON_POOL ? alDesplazar : undefined}
+          onScroll={CON_POOL ? alDesplazar : undefined}
           onScrollEndDrag={alSoltar}
           onMomentumScrollBegin={coordinador.inicioDeInercia}
-          onMomentumScrollEnd={coordinador.finDeInercia}
+          onMomentumScrollEnd={alTerminarInercia}
           viewabilityConfig={viewabilityConfig}
           onEndReached={feed.cargarMas}
           onEndReachedThreshold={2}

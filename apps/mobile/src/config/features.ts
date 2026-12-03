@@ -72,13 +72,14 @@ export const FEATURE_LIVE = process.env.EXPO_PUBLIC_FEATURE_LIVE === 'on';
  * Cambia la pieza mas delicada del muro —quien crea y suelta los
  * reproductores—, asi que entra con interruptor y por etapas:
  *
+ *  - Solo Android (ver `poolEncendido`: iOS no esta probado).
  *  - `MODO_DEL_POOL` en el codigo: `solo-preview` lo enciende solo en los
  *    binarios del canal `preview` (se lee el canal del propio binario con
  *    expo-updates, no una variable: asi no hace falta tocar `eas.json`).
- *    Produccion sigue exactamente como hoy.
+ *    En `production` solo lo enciende `'encendido'`, nunca una variable.
  *  - `EXPO_PUBLIC_POOL_DE_REPRODUCTORES=off` lo apaga siempre: es el
  *    interruptor de emergencia, y como se incrusta en el paquete JS viaja por
- *    OTA. `on` lo enciende a mano en un build de desarrollo, que no tiene canal.
+ *    OTA. `on` solo vale en desarrollo o en un build local sin canal.
  *
  * Para encenderlo para todos, `MODO_DEL_POOL = 'encendido'`; para apagarlo
  * sin build, `'apagado'` (o la variable en `off`) y publicar una OTA.
@@ -100,5 +101,6 @@ export const FEATURE_POOL_DE_REPRODUCTORES = poolEncendido({
   modo: MODO_DEL_POOL,
   entorno: process.env.EXPO_PUBLIC_POOL_DE_REPRODUCTORES,
   canal: canalDelBinario(),
-  web: Platform.OS === 'web',
+  plataforma: Platform.OS,
+  desarrollo: __DEV__,
 });

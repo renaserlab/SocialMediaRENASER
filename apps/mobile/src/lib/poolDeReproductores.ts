@@ -234,34 +234,75 @@ export const MOVIMIENTO_MINIMO = 0.04;
 /** Puntos que tiene que moverse la lista tras soltar para leer su direccion. */
 export const MOVIMIENTO_PARA_DECIDIR = 2;
 
+/**
+ * Que hacer cuando la lista dice cual es el video de verdad.
+ *
+ * La pagina adelantada al soltar (`paginaAlSoltar`) es una apuesta para ganar
+ * tiempo; la que manda es la ASENTADA (`onMomentumScrollEnd` o
+ * `onViewableItemsChanged`). Si no coinciden —se arrastro mas de media pagina
+ * y se lanzo hacia atras—, el video adelantado sono sin llegar a verse: hay
+ * que pararlo, poner el de verdad y no dejar en la medicion un deslizamiento
+ * que no ocurrio.
+ *
+ * - `cambiar`: el actual del pool no es el asentado.
+ * - `descartarMedicion`: el actual era una apuesta fallida; su tramo se tira.
+ */
+export function reconciliarAlAsentar({
+  actual,
+  adelantado,
+  asentado,
+}: {
+  /** Id del actual del pool. */
+  actual: string | null;
+  /** El actual se puso por adelantado y la lista aun no lo habia confirmado. */
+  adelantado: boolean;
+  /** Id del video en la pagina asentada. */
+  asentado: string | null;
+}): { cambiar: boolean; descartarMedicion: boolean } {
+  if (asentado === null || asentado === actual) return { cambiar: false, descartarMedicion: false };
+  return { cambiar: true, descartarMedicion: adelantado && actual !== null };
+}
+
 /** Como se enciende el pool. */
 export type ModoDelPool = 'apagado' | 'solo-preview' | 'encendido';
 
 /**
  * ¿Va el pool encendido en esta app?
  *
- * - En la web nunca: alli el reproductor es un `<video>` y se queda como esta.
- * - `EXPO_PUBLIC_POOL_DE_REPRODUCTORES` manda si viene: `off` lo apaga
- *   siempre (el interruptor de emergencia por OTA) y `on` lo enciende (para
- *   probar en un build de desarrollo, que no tiene canal).
+ * - SOLO ANDROID. En la web el reproductor es un `<video>` y se queda como
+ *   esta. En iOS no se ha probado, y en expo-video 3.0.16 `replaceAsync(null)`
+ *   no cancela una carga en curso (`VideoPlayer.swift`): un video podria
+ *   seguir cargando en una ranura ya vaciada. Encenderlo alli es un cambio de
+ *   codigo, despues de probarlo en un iPhone.
+ * - En el canal `production` SOLO lo enciende el codigo (`modo: 'encendido'`).
+ *   Ninguna variable de entorno puede: un `eas update` lanzado desde una
+ *   carpeta con un `.env` de pruebas no debe cambiar lo que ve la gente.
+ * - `EXPO_PUBLIC_POOL_DE_REPRODUCTORES=off` lo apaga siempre: el interruptor de
+ *   emergencia, que viaja por OTA.
+ * - `on` solo vale para probar: en desarrollo (`__DEV__`) o en un binario sin
+ *   canal (un build local). En `preview` o `production` se ignora.
  * - Si no, el `modo` del codigo: `solo-preview` lo enciende solo en los
- *   binarios del canal `preview`. Produccion se queda como hoy.
+ *   binarios del canal `preview`.
  */
 export function poolEncendido({
   modo,
   entorno,
   canal,
-  web,
+  plataforma,
+  desarrollo,
 }: {
   modo: ModoDelPool;
   entorno: string | undefined;
   canal: string | null | undefined;
-  web: boolean;
+  plataforma: string;
+  /** `__DEV__`: bundle de desarrollo servido por Metro. */
+  desarrollo: boolean;
 }): boolean {
-  if (web) return false;
+  if (plataforma !== 'android') return false;
+  if (canal === 'production') return modo === 'encendido';
   const valor = (entorno ?? '').trim().toLowerCase();
   if (valor === 'off') return false;
-  if (valor === 'on') return true;
+  if (valor === 'on' && (desarrollo || !canal)) return true;
   if (modo === 'encendido') return true;
   if (modo === 'solo-preview') return canal === 'preview';
   return false;

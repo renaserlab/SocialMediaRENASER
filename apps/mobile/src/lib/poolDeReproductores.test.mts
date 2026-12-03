@@ -11,6 +11,7 @@ import {
   poolEncendido,
   poolVacio,
   ranuraDe,
+  reconciliarAlAsentar,
   rotarPool,
   TAMANO_DEL_POOL,
   ventanaDelPool,
@@ -190,17 +191,49 @@ test('tras soltar, la direccion del primer movimiento decide entre avanzar y reb
   );
 });
 
-test('la bandera: apagada en web y en produccion, encendida solo en preview o a mano', () => {
-  const base = { modo: 'solo-preview' as const, entorno: undefined, web: false };
+test('asentar corrige una prediccion equivocada y tira su medicion', () => {
+  // Arrastra mas de media pagina hacia N+1 y lanza hacia atras: la lista vuelve a N.
+  assert.deepEqual(reconciliarAlAsentar({ actual: 'n+1', adelantado: true, asentado: 'n' }), {
+    cambiar: true,
+    descartarMedicion: true,
+  });
+  // La prediccion acerto: nada que hacer.
+  assert.deepEqual(reconciliarAlAsentar({ actual: 'n+1', adelantado: true, asentado: 'n+1' }), {
+    cambiar: false,
+    descartarMedicion: false,
+  });
+  // Sin prediccion (el pool no lo tenia listo): se cambia y la medicion vale.
+  assert.deepEqual(reconciliarAlAsentar({ actual: 'n', adelantado: false, asentado: 'n+1' }), {
+    cambiar: true,
+    descartarMedicion: false,
+  });
+  // Sin video asentado (lista vacia): no se toca nada.
+  assert.deepEqual(reconciliarAlAsentar({ actual: 'n', adelantado: true, asentado: null }), {
+    cambiar: false,
+    descartarMedicion: false,
+  });
+});
+
+test('la bandera: solo Android, en preview por el codigo, nunca en produccion por una variable', () => {
+  const base = { modo: 'solo-preview' as const, entorno: undefined, plataforma: 'android', desarrollo: false };
   assert.equal(poolEncendido({ ...base, canal: 'production' }), false);
   assert.equal(poolEncendido({ ...base, canal: null }), false);
   assert.equal(poolEncendido({ ...base, canal: 'preview' }), true);
-  assert.equal(poolEncendido({ ...base, canal: 'preview', web: true }), false);
-  // El interruptor de emergencia gana a todo.
+  // Solo Android: ni web ni iOS (no probado; replaceAsync(null) no cancela en iOS).
+  assert.equal(poolEncendido({ ...base, canal: 'preview', plataforma: 'web' }), false);
+  assert.equal(poolEncendido({ ...base, canal: 'preview', plataforma: 'ios' }), false);
+  assert.equal(poolEncendido({ ...base, modo: 'encendido', canal: 'production', plataforma: 'ios' }), false);
+  // El interruptor de emergencia gana fuera de produccion.
   assert.equal(poolEncendido({ ...base, canal: 'preview', entorno: 'off' }), false);
-  assert.equal(poolEncendido({ ...base, modo: 'encendido', canal: 'production', entorno: 'off' }), false);
-  // A mano, para un build de desarrollo sin canal.
+  // `on` NO llega a produccion ni a preview: un .env de pruebas no publica nada.
+  assert.equal(poolEncendido({ ...base, canal: 'production', entorno: 'on' }), false);
+  assert.equal(poolEncendido({ ...base, canal: 'production', entorno: 'on', desarrollo: true }), false);
+  assert.equal(poolEncendido({ ...base, modo: 'apagado', canal: 'preview', entorno: 'on' }), false);
+  // `on` si vale en desarrollo o en un build local sin canal.
   assert.equal(poolEncendido({ ...base, canal: null, entorno: 'on' }), true);
+  assert.equal(poolEncendido({ ...base, canal: 'development', entorno: 'on', desarrollo: true }), true);
+  // En produccion lo enciende solo el codigo.
+  assert.equal(poolEncendido({ ...base, modo: 'encendido', canal: 'production' }), true);
   assert.equal(poolEncendido({ ...base, modo: 'apagado', canal: 'preview' }), false);
 });
 
@@ -223,4 +256,14 @@ test('con el pool encendido el muro no monta VideoPlayer por celda', () => {
   assert.match(celda, /conPool \?/);
   const feed = leer('components/FeedVerticalDeVideos.tsx');
   assert.match(feed, /FEATURE_POOL_DE_REPRODUCTORES/);
+});
+
+test('la pagina asentada corrige al pool aunque el indice de React no cambie', () => {
+  const feed = leer('components/FeedVerticalDeVideos.tsx');
+  assert.match(feed, /setIndiceActivo\(primero\.index\);\s*asentarEnPool\(primero\.index\);/);
+  assert.match(feed, /onMomentumScrollEnd=\{alTerminarInercia\}/);
+  assert.match(feed, /const alTerminarInercia = useCallback\([\s\S]{0,500}?asentarEnPool\(indice\);/);
+  const hook = leer('hooks/usePoolDeReproductores.ts');
+  assert.match(hook, /reconciliarAlAsentar\(/);
+  assert.match(hook, /medicionDeVideo\.descartarActivo\(/);
 });

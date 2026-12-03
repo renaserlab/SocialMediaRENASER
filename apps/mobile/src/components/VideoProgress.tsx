@@ -3,16 +3,7 @@ import { useEventListener } from 'expo';
 import type { VideoPlayer } from 'expo-video';
 
 import { VideoScrubber } from '@/components/VideoScrubber';
-
-/** Lee un numero del reproductor devolviendo 0 si ya no esta disponible. */
-function readNumber(read: () => number): number {
-  try {
-    const value = read();
-    return Number.isFinite(value) ? value : 0;
-  } catch {
-    return 0;
-  }
-}
+import { readNumber } from '@/components/reproductorSeguro';
 
 /**
  * Barra de avance, con su propio estado.

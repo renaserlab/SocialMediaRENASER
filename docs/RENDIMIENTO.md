@@ -506,3 +506,39 @@ guardaba porque todo el frente usa CachingDisabled: la pila 02 añade un
 comportamiento `/api/v1/media/*/hls/*` con su propia política (clave = ruta +
 query, sin cabeceras). Los HLS de S3 siguen `private` (predicado en cada
 pedido) y sus segmentos ya iban firmados por ventana.
+
+## Pool de tres reproductores en el muro (diciembre 2026)
+
+**Por qué.** Antes cada tarjeta del muro creaba su reproductor al montarse, en la ventana N−1..N+2. Medido en el emulador, eran 12-14 ExoPlayer creados y liberados por pasada, con errores `NO_MEMORY` del decodificador. Ese coste caía justo en el momento del gesto.
+
+**Qué hace.** Hay tres reproductores fijos: anterior, actual y siguiente.
+- Viven fuera de las celdas, en `hooks/usePoolDeReproductores.ts`, y los reparte `components/VideoDelPool.tsx`.
+- Al deslizar no se crea ninguno: `rotarPool` (`lib/poolDeReproductores.ts`) decide qué ranura queda libre, y esa ranura carga al nuevo vecino con `replaceAsync`.
+- El siguiente y el anterior esperan pausados en su primer cuadro, con el póster encima hasta `onFirstFrameRender`.
+- Fuera de N−1..N+1 solo se muestra el póster.
+- El feed que no se ve no tiene ningún reproductor: el motor solo se monta en el feed activo.
+
+**Arranque al soltar.**
+- La página se decide al levantar el dedo: por el desplazamiento o, si no basta, por el primer movimiento de la lista después de soltar. La velocidad que manda Android no sirve, porque llega redondeada y muchas veces en 0.
+- `activarYa` da el `play()` en ese mismo evento.
+- La página asentada (`onMomentumScrollEnd` / `onViewableItemsChanged`) es la que manda. Si no coincide con la adelantada, `asentar` para lo adelantado, pone el video correcto y la medición descarta el tramo falso (`descartarActivo`).
+
+**Paginado en Android (solo con el pool).** Se usa `snapToInterval` + `disableIntervalMomentum`. Con `pagingEnabled` a secas, un gesto corto rebotaba al mismo video, porque Android solo avanza si la *predicción* del lanzamiento cruza media página.
+
+**Bandera:** `FEATURE_POOL_DE_REPRODUCTORES` en `src/config/features.ts`.
+- Solo funciona en Android. iOS no está probado, y en expo-video 3.0.16 `replaceAsync(null)` no cancela una carga en curso.
+- `MODO_DEL_POOL = 'solo-preview'` la enciende únicamente en los binarios del canal `preview`, leído con `expo-updates`.
+- En `production` solo la enciende `MODO_DEL_POOL = 'encendido'`. Ninguna variable de entorno puede encenderla ahí.
+- `EXPO_PUBLIC_POOL_DE_REPRODUCTORES=off` la apaga por OTA. Con `on` solo se enciende en `__DEV__` o en un build local sin canal.
+
+**Rollback.** Publicar una OTA con `MODO_DEL_POOL = 'apagado'`, o con la variable en `off`. El muro vuelve al `VideoPlayer` por celda, que no se ha tocado.
+
+**Medido en el emulador** (gestos `adb` de 100 ms, telemetría `deslizamiento`):
+
+| | Mediana | p95 |
+|---|---|---|
+| Antes | 0,83-0,94 s | 1,3-1,4 s |
+| Con el pool | 0,26-0,28 s | 0,41-0,54 s |
+
+- Falta la medición en un teléfono real del canal `preview`.
+- Al graduar la bandera hay que borrar la ruta antigua: la rama `VideoPlayer` de `ShortVideoItem`, `enVentanaDePrecarga`, `VECINOS_ADELANTE` y las props `preload`/`distanciaAlActivo`.

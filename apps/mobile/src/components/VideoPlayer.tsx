@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Pressable, StyleSheet, View } from 'react-native';
-import Feather from '@expo/vector-icons/Feather';
 import { useEventListener } from 'expo';
 import { Image as ExpoImage } from 'expo-image';
 import { useFocusEffect } from 'expo-router';
 import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
 
+import { CirculoDePlay } from '@/components/CirculoDePlay';
 import { VideoProgress } from '@/components/VideoProgress';
+import { readNumber, safely } from '@/components/reproductorSeguro';
 import { perfMark } from '@/lib/perf';
 import { medicionDeVideo } from '@/lib/medicionDeVideoEnApp';
 import { perfilDeBuffer, type PerfilDeBuffer } from '@/lib/precargaDeVideos';
@@ -60,37 +61,6 @@ const BUFFER_DE_SIEMPRE: PerfilDeBuffer = {
   maxBufferBytes: MAX_BUFFER_BYTES,
   preferredForwardBufferDuration: BUFFER_SECONDS,
 };
-
-/**
- * Ejecuta una accion sobre el reproductor tolerando que ya no exista.
- *
- * `useVideoPlayer` libera el reproductor NATIVO al desmontar el componente,
- * pero las limpiezas de los efectos de React corren despues. Al salir de una
- * pantalla con video, `player.pause()` se ejecutaba sobre un objeto ya
- * liberado y lanzaba NativeSharedObjectNotFoundException, que tumbaba la app
- * con una pantalla roja.
- *
- * expo-video no expone forma de saber si el reproductor sigue vivo, asi que se
- * captura el fallo. Es seguro porque estas llamadas son de control de
- * reproduccion: si el reproductor ya no esta, no hay nada que pausar.
- */
-function safely(action: () => void): void {
-  try {
-    action();
-  } catch {
-    // Reproductor ya liberado; no queda nada que hacer.
-  }
-}
-
-/** Lee un numero del reproductor devolviendo 0 si ya no esta disponible. */
-function readNumber(read: () => number): number {
-  try {
-    const value = read();
-    return Number.isFinite(value) ? value : 0;
-  } catch {
-    return 0;
-  }
-}
 
 export function VideoPlayer({
   uri,
@@ -592,9 +562,7 @@ export function VideoPlayer({
             */}
             {!playing && (!hidePlayButton || userPaused) ? (
               <View style={styles.centered} pointerEvents="none">
-                <View style={[styles.playCircle, { backgroundColor: media.overlay, borderColor: media.text }]}>
-                  <Feather name="play" size={30} color={media.text} />
-                </View>
+                <CirculoDePlay />
               </View>
             ) : null}
           </Pressable>
@@ -643,9 +611,7 @@ export function VideoPlayer({
             igual sobre una imagen clara sin necesidad de oscurecerla entera.
           */}
           <View style={[StyleSheet.absoluteFill, { backgroundColor: SOFT_VEIL }]} />
-          <View style={[styles.playCircle, { backgroundColor: media.overlay, borderColor: media.text }]}>
-            <Feather name="play" size={30} color={media.text} />
-          </View>
+          <CirculoDePlay />
         </Pressable>
       )}
     </View>
@@ -659,12 +625,4 @@ const styles = StyleSheet.create({
   wrap: { overflow: 'hidden', backgroundColor: media.surface },
   posterLayer: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
   centered: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
-  playCircle: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-  },
 });

@@ -181,10 +181,10 @@ test('el feed no monta reproductores cuando no le toca', () => {
       'fuera de ella pinta el poster.',
   );
 
-  // Con el pool, el feed inactivo vacia sus tres reproductores: otra pestaña
-  // no suma decodificadores.
-  const pool = fuente('hooks/usePoolDeReproductores.ts');
-  assert.ok(/if \(!activo\) \{[\s\S]{0,900}?replaceAsync\(null\)/.test(pool), 'El pool no se vacia con el feed inactivo.');
+  // Con el pool, el feed inactivo no tiene NINGUN reproductor: el motor (los
+  // tres useVideoPlayer) solo se monta con el feed activo.
+  const capa = fuente('components/VideoDelPool.tsx');
+  assert.ok(/\{activo \? <MotorDelPool /.test(capa), 'El motor del pool tiene que montarse solo con el feed activo.');
 });
 
 test('salir de la aplicacion tambien cuenta como no estar mirando', () => {
