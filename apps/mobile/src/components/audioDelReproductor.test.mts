@@ -176,10 +176,15 @@ test('el feed no monta reproductores cuando no le toca', () => {
 
   const celda = fuente('components/ShortVideoItem.tsx');
   assert.ok(
-    /\{active \|\| preload \?/.test(celda),
+    /: active \|\| preload \?/.test(celda),
     'La celda debe montar el reproductor solo dentro de la ventana activa; ' +
       'fuera de ella pinta el poster.',
   );
+
+  // Con el pool, el feed inactivo vacia sus tres reproductores: otra pestaña
+  // no suma decodificadores.
+  const pool = fuente('hooks/usePoolDeReproductores.ts');
+  assert.ok(/if \(!activo\) \{[\s\S]{0,900}?replaceAsync\(null\)/.test(pool), 'El pool no se vacia con el feed inactivo.');
 });
 
 test('salir de la aplicacion tambien cuenta como no estar mirando', () => {

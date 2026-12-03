@@ -1,3 +1,6 @@
+import { Platform } from 'react-native';
+
+import { poolEncendido, type ModoDelPool } from '@/lib/poolDeReproductores';
 import { comprasHabilitadas } from '@/services/comprasConfig';
 
 /**
@@ -62,3 +65,40 @@ export const FEATURE_PURCHASES = comprasHabilitadas();
  * de espectadores inventado. Eso es una maqueta, y se borro a proposito.
  */
 export const FEATURE_LIVE = process.env.EXPO_PUBLIC_FEATURE_LIVE === 'on';
+
+/**
+ * Pool de tres reproductores en el muro de Inicio (`hooks/usePoolDeReproductores`).
+ *
+ * Cambia la pieza mas delicada del muro —quien crea y suelta los
+ * reproductores—, asi que entra con interruptor y por etapas:
+ *
+ *  - `MODO_DEL_POOL` en el codigo: `solo-preview` lo enciende solo en los
+ *    binarios del canal `preview` (se lee el canal del propio binario con
+ *    expo-updates, no una variable: asi no hace falta tocar `eas.json`).
+ *    Produccion sigue exactamente como hoy.
+ *  - `EXPO_PUBLIC_POOL_DE_REPRODUCTORES=off` lo apaga siempre: es el
+ *    interruptor de emergencia, y como se incrusta en el paquete JS viaja por
+ *    OTA. `on` lo enciende a mano en un build de desarrollo, que no tiene canal.
+ *
+ * Para encenderlo para todos, `MODO_DEL_POOL = 'encendido'`; para apagarlo
+ * sin build, `'apagado'` (o la variable en `off`) y publicar una OTA.
+ */
+export const MODO_DEL_POOL: ModoDelPool = 'solo-preview';
+
+function canalDelBinario(): string | null {
+  try {
+    // Carga protegida, como en `medicionDeVideoEnApp`: sin el modulo, sin canal.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const updates = require('expo-updates') as { channel?: string | null };
+    return updates.channel ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export const FEATURE_POOL_DE_REPRODUCTORES = poolEncendido({
+  modo: MODO_DEL_POOL,
+  entorno: process.env.EXPO_PUBLIC_POOL_DE_REPRODUCTORES,
+  canal: canalDelBinario(),
+  web: Platform.OS === 'web',
+});

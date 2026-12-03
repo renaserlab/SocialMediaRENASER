@@ -9,6 +9,7 @@ import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { ContadorAnimado } from '@/components/ContadorAnimado';
 import { IconoQueSeEnciende } from '@/components/IconoQueSeEnciende';
 import { Pulsable } from '@/components/Pulsable';
+import { VideoDelPool } from '@/components/VideoDelPool';
 import { VideoPlayer } from '@/components/VideoPlayer';
 import { ALTO_DE_LA_BARRA_DE_PROGRESO } from '@/components/VideoScrubber';
 import { assets } from '@/data/assets';
@@ -173,6 +174,13 @@ type Props = {
    * lo enciende el feed de Inicio: los reels sueltos no son lo que se mide.
    */
   medir?: boolean;
+  /**
+   * El muro lleva el pool de tres reproductores (`FEATURE_POOL_DE_REPRODUCTORES`).
+   * Entonces esta tarjeta NO crea reproductor: pinta el que el pool le asigne
+   * (`VideoDelPool`) y `preload`, `distanciaAlActivo` y `medir` no se usan
+   * aqui, porque los lleva el pool.
+   */
+  conPool?: boolean;
 };
 
 function ShortVideoItemBase({
@@ -191,6 +199,7 @@ function ShortVideoItemBase({
   medir = false,
   distanciaAlActivo,
   coordinadorDePrecarga,
+  conPool = false,
 }: Props) {
   const { t } = useTranslation();
   /*
@@ -306,7 +315,16 @@ function ShortVideoItemBase({
 
   return (
     <View style={[styles.container, snapToPage, { height }]}>
-      {active || preload ? (
+      {conPool ? (
+        <VideoDelPool
+          id={short.id}
+          uri={short.uri}
+          posterUrl={short.posterUrl}
+          posterCacheKey={short.posterPath}
+          contentFit={encuadre}
+          controlsBottomInset={espacioInferior}
+        />
+      ) : active || preload ? (
         <VideoPlayer
           /*
             Un reproductor por FUENTE. Si la URL cambia (renovar una firma de
