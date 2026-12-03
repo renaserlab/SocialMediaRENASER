@@ -18,13 +18,14 @@ import { CommentsSheet } from '@/components/CommentsSheet';
 import { ReaccionesSheet } from '@/components/ReaccionesSheet';
 import { ShortVideoItem, type ReelItem } from '@/components/ShortVideoItem';
 import { ProveedorDelPool } from '@/components/VideoDelPool';
+import type { PoolDeReproductores } from '@/hooks/usePoolDeReproductores';
 import { FEATURE_POOL_DE_REPRODUCTORES } from '@/config/features';
 import { Text } from '@/components/Text';
 import type { FeedDeVideos } from '@/hooks/useFeedDeVideos';
 import { usePrecargaDeVideos } from '@/hooks/usePrecargaDeVideos';
 import { haptics } from '@/lib/haptics';
 import { medicionDeVideo } from '@/lib/medicionDeVideoEnApp';
-import { paginaAlSoltar } from '@/lib/poolDeReproductores';
+import { paginaAlSoltar, paginaTrasElPrimerMovimiento } from '@/lib/poolDeReproductores';
 import { VECINOS_ADELANTE, crearCoordinadorDePrecarga, enVentanaDePrecarga } from '@/lib/precargaDeVideos';
 import { toast } from '@/lib/toast';
 import type { Superficie } from '@/repositories/RecommendationRepository';
@@ -190,6 +191,8 @@ export function FeedVerticalDeVideos({
   // Con el pool solo el SIGUIENTE tiene reproductor: la precarga en disco
   // empieza en el N+2 y cubre la misma ventana de 5, sin bajar nada dos veces.
   usePrecargaDeVideos(feed.items, indiceActivo, activo, ES_WEB || CON_POOL ? 1 : VECINOS_ADELANTE, coordinador);
+  /** Pool: desplazamiento al soltar, mientras falta saber a donde va la lista. */
+  const soltadoEn = useRef<number | null>(null);
   /*
     El dedo empieza a mover la lista. Es tambien el cero de la medicion de
     «deslizar al siguiente», que no cambia: se sigue llamando igual y en el
@@ -198,29 +201,71 @@ export function FeedVerticalDeVideos({
   const alEmpezarArrastre = useCallback(() => {
     medicionDeVideo.inicioDeGesto();
     coordinador.inicioDeArrastre();
+    // Con el pool: un arrastre nuevo anula lo pendiente del anterior.
+    soltadoEn.current = null;
   }, [coordinador]);
 
   /*
     Con el pool, el video nuevo pasa a ser el actual AL SOLTAR EL DEDO, no
     cuando la lista termina de colocarse: su `play()` sale durante la
-    animacion de ajuste. Ver `paginaAlSoltar`. Si se equivocara, el indice lo
-    corrige `onViewableItemsChanged` al detenerse, como siempre.
+    animacion de ajuste. Si al soltar no se sabe aun (ver `paginaAlSoltar`),
+    lo dice el primer movimiento de la lista despues (`onScroll`), un
+    fotograma mas tarde. Si se equivocara, el indice lo corrige
+    `onViewableItemsChanged` al detenerse, como siempre.
   */
   const paraSoltar = useRef({ indiceActivo, total: feed.items.length, altoDePagina: 0 });
   paraSoltar.current = { indiceActivo, total: feed.items.length, altoDePagina: altoMedido ?? altura };
+  const pool = useRef<PoolDeReproductores | null>(null);
+  /*
+    El indice que ya se adelanto al pool y que React aun no tiene: si se
+    desliza otra vez antes de que la lista se asiente, se cuenta desde aqui y
+    no desde un indice que ya no es el que se ve.
+  */
+  const anticipado = useRef<number | null>(null);
+  useEffect(() => {
+    anticipado.current = null;
+  }, [indiceActivo]);
+  const paraDecidir = useCallback(
+    () => ({ ...paraSoltar.current, indiceActivo: anticipado.current ?? paraSoltar.current.indiceActivo }),
+    [],
+  );
+  const irA = useCallback((destino: number) => {
+    soltadoEn.current = null;
+    if (destino === (anticipado.current ?? paraSoltar.current.indiceActivo)) return;
+    /*
+      El `play()` sale ya, en este evento, sin pasar por React. El indice del
+      muro (y con el la rotacion del pool) lo pone `onViewableItemsChanged`
+      cuando la lista se asienta: redibujar la lista AHORA ocupaba el hilo de
+      JS justo cuando llega el aviso de «ya reproduce» y en plena animacion,
+      medido en el emulador (+100-300 ms). Si el video aun no esta en el pool,
+      se pide por el indice, como siempre.
+    */
+    if (pool.current?.activarYa(destino)) anticipado.current = destino;
+    else setIndiceActivo(destino);
+  }, []);
   const alSoltar = useCallback(
     (evento: NativeSyntheticEvent<NativeScrollEvent>) => {
       coordinador.finDeArrastre();
       if (!CON_POOL) return;
-      const { contentOffset, velocity } = evento.nativeEvent;
-      const destino = paginaAlSoltar({
-        ...paraSoltar.current,
-        desplazamiento: contentOffset?.y ?? Number.NaN,
-        velocidad: Math.abs(velocity?.y ?? 0),
-      });
-      if (destino !== paraSoltar.current.indiceActivo) setIndiceActivo(destino);
+      const y = evento.nativeEvent.contentOffset?.y ?? Number.NaN;
+      const destino = paginaAlSoltar({ ...paraDecidir(), desplazamiento: y });
+      if (destino === null) soltadoEn.current = y;
+      else irA(destino);
     },
-    [coordinador],
+    [coordinador, irA, paraDecidir],
+  );
+  const alDesplazar = useCallback(
+    (evento: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const alSoltarEn = soltadoEn.current;
+      if (alSoltarEn === null) return;
+      const destino = paginaTrasElPrimerMovimiento({
+        ...paraDecidir(),
+        alSoltar: alSoltarEn,
+        ahora: evento.nativeEvent.contentOffset?.y ?? Number.NaN,
+      });
+      if (destino !== null) irA(destino);
+    },
+    [irA, paraDecidir],
   );
 
   /*
@@ -447,6 +492,7 @@ export function FeedVerticalDeVideos({
         coordinador={coordinador}
         medir
         alFallarVideo={feed.alFallarVideo}
+        refDelPool={pool}
       >
         <FlashList
           data={feed.items}
@@ -502,6 +548,7 @@ export function FeedVerticalDeVideos({
           // lista. Funciones estables, sin estado ni render. Mientras dura el
           // gesto (arrastre + inercia) los vecinos dejan de pedir mas datos.
           onScrollBeginDrag={alEmpezarArrastre}
+        onScroll={CON_POOL ? alDesplazar : undefined}
           onScrollEndDrag={alSoltar}
           onMomentumScrollBegin={coordinador.inicioDeInercia}
           onMomentumScrollEnd={coordinador.finDeInercia}

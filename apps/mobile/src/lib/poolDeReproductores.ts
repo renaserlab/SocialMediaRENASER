@@ -157,7 +157,7 @@ export function papelDe(ranura: Ranura, indiceActivo: number): number | null {
 }
 
 /**
- * A que pagina va la lista al soltar el dedo.
+ * A que pagina va la lista al soltar el dedo, si ya se sabe.
  *
  * POR QUE ADIVINARLO. Hasta ahora el video nuevo solo se daba por «activo»
  * cuando la lista ya se habia detenido y lo veia al 80 % (`onViewableItemsChanged`):
@@ -165,48 +165,74 @@ export function papelDe(ranura: Ranura, indiceActivo: number): number | null {
  * Con la pagina decidida al soltar, el `play()` sale mientras la lista todavia
  * se esta colocando, que es como se siente TikTok.
  *
- * Es la misma regla que aplica la lista nativa con `disableIntervalMomentum`
- * (ver el feed): si hubo lanzamiento, una pagina en la direccion en que se
- * movio; sin lanzamiento, la pagina mas cercana. Nunca mas de una pagina.
- * La direccion se lee del DESPLAZAMIENTO y no del signo de la velocidad, que
- * no significa lo mismo en Android (el dedo) que en iOS (el contenido).
+ * NO SE USA LA VELOCIDAD del evento. Medido en el emulador: Android la manda
+ * redondeada y a menudo en 0 aunque la lista si lance, y su signo no significa
+ * lo mismo que en iOS (el dedo frente al contenido). Lo que no engaña es el
+ * desplazamiento:
  *
- * Si se equivocara (un gesto raro), `onViewableItemsChanged` corrige el indice
- * cuando la lista se detiene: lo peor que pasa es lo de antes.
+ *  - mas de media pagina movida: va a esa pagina;
+ *  - casi nada movido (un toque): se queda;
+ *  - entre medias depende del lanzamiento, que aqui no se sabe: `null`, y lo
+ *    decide `paginaTrasElPrimerMovimiento` con el siguiente evento de scroll.
+ *
+ * Nunca mas de una pagina ni fuera de la lista. Si se equivocara, el indice lo
+ * corrige `onViewableItemsChanged` al detenerse: lo peor que pasa es lo de antes.
  */
 export function paginaAlSoltar({
   desplazamiento,
   altoDePagina,
   indiceActivo,
   total,
-  velocidad,
 }: {
   desplazamiento: number;
   altoDePagina: number;
   indiceActivo: number;
   total: number;
-  /** Modulo de la velocidad al soltar, en unidades por milisegundo. */
-  velocidad: number;
-}): number {
+}): number | null {
   if (!(altoDePagina > 0) || total <= 0 || !Number.isFinite(desplazamiento)) return indiceActivo;
   const relativo = desplazamiento / altoDePagina - indiceActivo;
-  let destino = indiceActivo;
-  if (Math.abs(relativo) >= 0.5) {
-    destino = indiceActivo + Math.sign(relativo);
-  } else if (Math.abs(velocidad) >= VELOCIDAD_DE_LANZAMIENTO && Math.abs(relativo) >= MOVIMIENTO_MINIMO) {
-    destino = indiceActivo + Math.sign(relativo);
-  }
-  return Math.min(Math.max(destino, 0), total - 1);
+  if (Math.abs(relativo) < MOVIMIENTO_MINIMO) return indiceActivo;
+  if (Math.abs(relativo) >= 0.5) return acotar(indiceActivo + Math.sign(relativo), total);
+  return null;
 }
 
 /**
- * Por encima de esto (px/ms en Android, pt/ms en iOS) se da por hecho que la
- * lista lanzo. El minimo de Android es ~50 dp/s, unas 0,15 px/ms: se deja algo
- * de margen para no adivinar un lanzamiento que la lista no hizo.
+ * La pagina de destino segun hacia donde se mueve la lista justo despues de
+ * soltar. Con paginado, la lista va directa a su pagina de destino: si sigue
+ * alejandose del actual, va a la vecina en esa direccion; si vuelve, se queda.
+ * Devuelve `null` mientras no se haya movido lo bastante para saberlo.
  */
-export const VELOCIDAD_DE_LANZAMIENTO = 0.3;
+export function paginaTrasElPrimerMovimiento({
+  alSoltar,
+  ahora,
+  altoDePagina,
+  indiceActivo,
+  total,
+}: {
+  /** Desplazamiento de la lista al soltar el dedo. */
+  alSoltar: number;
+  /** Desplazamiento en este evento de scroll. */
+  ahora: number;
+  altoDePagina: number;
+  indiceActivo: number;
+  total: number;
+}): number | null {
+  if (!(altoDePagina > 0) || total <= 0 || !Number.isFinite(alSoltar) || !Number.isFinite(ahora)) return null;
+  const movimiento = ahora - alSoltar;
+  if (Math.abs(movimiento) < MOVIMIENTO_PARA_DECIDIR) return null;
+  const relativo = alSoltar / altoDePagina - indiceActivo;
+  if (Math.sign(movimiento) === Math.sign(relativo)) return acotar(indiceActivo + Math.sign(relativo), total);
+  return indiceActivo;
+}
+
+function acotar(indice: number, total: number): number {
+  return Math.min(Math.max(indice, 0), total - 1);
+}
+
 /** Menos de esto de pagina movida es un toque, no un deslizamiento. */
 export const MOVIMIENTO_MINIMO = 0.04;
+/** Puntos que tiene que moverse la lista tras soltar para leer su direccion. */
+export const MOVIMIENTO_PARA_DECIDIR = 2;
 
 /** Como se enciende el pool. */
 export type ModoDelPool = 'apagado' | 'solo-preview' | 'encendido';

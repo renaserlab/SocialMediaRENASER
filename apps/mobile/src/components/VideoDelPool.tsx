@@ -27,9 +27,15 @@ const ContextoDelPool = createContext<PoolDeReproductores | null>(null);
 /** Monta el pool de tres reproductores y se lo da a las celdas de debajo. */
 export function ProveedorDelPool({
   children,
+  refDelPool,
   ...opciones
-}: Parameters<typeof usePoolDeReproductores>[0] & { children: React.ReactNode }) {
+}: Parameters<typeof usePoolDeReproductores>[0] & {
+  children: React.ReactNode;
+  /** Para que el muro (por encima del proveedor) pueda adelantar el actual. */
+  refDelPool?: React.MutableRefObject<PoolDeReproductores | null>;
+}) {
   const pool = usePoolDeReproductores(opciones);
+  if (refDelPool) refDelPool.current = pool;
   return <ContextoDelPool.Provider value={pool}>{children}</ContextoDelPool.Provider>;
 }
 

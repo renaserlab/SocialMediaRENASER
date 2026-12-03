@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
   paginaAlSoltar,
+  paginaTrasElPrimerMovimiento,
   papelDe,
   poolEncendido,
   poolVacio,
@@ -160,23 +161,33 @@ test('ranuraDe y papelDe solo responden por lo que esta en la ventana', () => {
   assert.deepEqual(papeles, [-1, 0, 1]);
 });
 
-test('la pagina al soltar sigue la regla de la lista y nunca salta mas de una', () => {
+test('la pagina al soltar: media pagina decide, un toque se queda, lo demas espera', () => {
   const base = { altoDePagina: 800, indiceActivo: 3, total: 10 };
-  // Mas de media pagina: esa pagina, con o sin lanzamiento.
-  assert.equal(paginaAlSoltar({ ...base, desplazamiento: 3 * 800 + 500, velocidad: 0 }), 4);
-  assert.equal(paginaAlSoltar({ ...base, desplazamiento: 3 * 800 - 500, velocidad: 0 }), 2);
-  // Poco recorrido pero lanzado: la siguiente en la direccion del movimiento.
-  assert.equal(paginaAlSoltar({ ...base, desplazamiento: 3 * 800 + 100, velocidad: 2 }), 4);
-  assert.equal(paginaAlSoltar({ ...base, desplazamiento: 3 * 800 - 100, velocidad: -2 }), 2);
-  // Poco recorrido y sin lanzamiento: se queda.
-  assert.equal(paginaAlSoltar({ ...base, desplazamiento: 3 * 800 + 100, velocidad: 0.05 }), 3);
-  // Un toque no es un deslizamiento aunque haya velocidad.
-  assert.equal(paginaAlSoltar({ ...base, desplazamiento: 3 * 800 + 5, velocidad: 3 }), 3);
+  assert.equal(paginaAlSoltar({ ...base, desplazamiento: 3 * 800 + 500 }), 4);
+  assert.equal(paginaAlSoltar({ ...base, desplazamiento: 3 * 800 - 500 }), 2);
+  assert.equal(paginaAlSoltar({ ...base, desplazamiento: 3 * 800 + 5 }), 3, 'un toque no es un deslizamiento');
+  assert.equal(paginaAlSoltar({ ...base, desplazamiento: 3 * 800 + 200 }), null, 'depende del lanzamiento');
   // Nunca fuera de la lista.
-  assert.equal(paginaAlSoltar({ ...base, indiceActivo: 9, desplazamiento: 9 * 800 + 600, velocidad: 3 }), 9);
-  assert.equal(paginaAlSoltar({ ...base, indiceActivo: 0, desplazamiento: -300, velocidad: 3 }), 0);
+  assert.equal(paginaAlSoltar({ ...base, indiceActivo: 9, desplazamiento: 9 * 800 + 600 }), 9);
+  assert.equal(paginaAlSoltar({ ...base, indiceActivo: 0, desplazamiento: -500 }), 0);
   // Sin medida, no se adivina nada.
-  assert.equal(paginaAlSoltar({ ...base, altoDePagina: 0, desplazamiento: 9999, velocidad: 3 }), 3);
+  assert.equal(paginaAlSoltar({ ...base, altoDePagina: 0, desplazamiento: 9999 }), 3);
+});
+
+test('tras soltar, la direccion del primer movimiento decide entre avanzar y rebotar', () => {
+  const base = { altoDePagina: 800, indiceActivo: 3, total: 10 };
+  const alSoltar = 3 * 800 + 200;
+  assert.equal(paginaTrasElPrimerMovimiento({ ...base, alSoltar, ahora: alSoltar + 1 }), null, 'aun no se sabe');
+  assert.equal(paginaTrasElPrimerMovimiento({ ...base, alSoltar, ahora: alSoltar + 12 }), 4, 'sigue: avanza');
+  assert.equal(paginaTrasElPrimerMovimiento({ ...base, alSoltar, ahora: alSoltar - 12 }), 3, 'vuelve: rebota');
+  const atras = 3 * 800 - 200;
+  assert.equal(paginaTrasElPrimerMovimiento({ ...base, alSoltar: atras, ahora: atras - 12 }), 2);
+  assert.equal(paginaTrasElPrimerMovimiento({ ...base, alSoltar: atras, ahora: atras + 12 }), 3);
+  assert.equal(
+    paginaTrasElPrimerMovimiento({ ...base, indiceActivo: 9, alSoltar: 9 * 800 + 200, ahora: 9 * 800 + 300 }),
+    9,
+    'no pasa del final',
+  );
 });
 
 test('la bandera: apagada en web y en produccion, encendida solo en preview o a mano', () => {

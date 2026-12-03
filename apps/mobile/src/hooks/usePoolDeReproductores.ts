@@ -45,6 +45,13 @@ export type PoolDeReproductores = {
   reproductor: (ranura: number) => VideoPlayer;
   /** La celda ya pinto el primer fotograma de `id` (va a la medicion). */
   primerFotograma: (id: string) => void;
+  /**
+   * El muro ya sabe a que pagina va (al soltar el dedo): el video de ese
+   * indice, si ya esta cargado, pasa a ser el actual AHORA, sin esperar al
+   * render de React. El `play()` sale en este mismo evento. Devuelve `false`
+   * si ese video aun no esta listo en el pool.
+   */
+  activarYa: (indice: number) => boolean;
   /** Un toque en el video actual: pausa o reanuda, y recuerda que fue a mano. */
   alternar: () => void;
 };
@@ -182,6 +189,28 @@ export function usePoolDeReproductores({
     for (const p of reproductores) seguro(() => p.pause());
   }, [reproductores]);
 
+  /** Cambia cual es el actual: medicion, coordinador y pausa a mano. */
+  const marcarActual = useCallback(
+    (nuevoId: string | null) => {
+      idActivo.current = nuevoId;
+      pausadoAMano.current = false;
+      if (!nuevoId) {
+        coordinador.sinActivo();
+        return;
+      }
+      // El cero de la medicion de «deslizamiento» es el gesto; aqui se dice
+      // QUE video paso a ser el actual, antes de darle `play()`.
+      const v = datos.current.get(nuevoId);
+      if (midiendo.current && v) {
+        medicionDeVideo.videoActivo(nuevoId, { hls: Boolean(v.isStream), bytes: v.bytes ?? null, almacen: v.almacen ?? 'supabase' });
+        // Precargado: su primer fotograma ya estaba en pantalla al llegar.
+        if (fotogramas.current.has(`${nuevoId}|${v.uri}`)) medicionDeVideo.primerFotograma(nuevoId);
+      }
+      coordinador.nuevoActivo();
+    },
+    [coordinador],
+  );
+
   /*
     ROTAR al cambiar el indice o la lista. Lo que ya estaba cargado no se toca
     (`rotarPool` lo garantiza): una lista que crece al paginar no recarga nada.
@@ -239,28 +268,12 @@ export function usePoolDeReproductores({
 
     const nuevoId = videos[indiceActivo]?.id ?? null;
     const cambioElActual = nuevoId !== idActivo.current;
-    if (cambioElActual) {
-      idActivo.current = nuevoId;
-      pausadoAMano.current = false;
-      if (nuevoId) {
-        // El cero de la medicion de «deslizamiento» es el gesto; aqui se dice
-        // QUE video paso a ser el actual, antes de darle `play()`.
-        const v = datos.current.get(nuevoId);
-        if (midiendo.current && v) {
-          medicionDeVideo.videoActivo(nuevoId, { hls: Boolean(v.isStream), bytes: v.bytes ?? null, almacen: v.almacen ?? 'supabase' });
-          // Precargado: su primer fotograma ya estaba en pantalla al llegar.
-          if (fotogramas.current.has(`${nuevoId}|${v.uri}`)) medicionDeVideo.primerFotograma(nuevoId);
-        }
-        coordinador.nuevoActivo();
-      } else {
-        coordinador.sinActivo();
-      }
-    }
+    if (cambioElActual) marcarActual(nuevoId);
     aplicarPerfiles();
     aplicarPapeles();
     // Las celdas se enteran de su ranura y de cual es la actual (controles).
     if (cargar.length > 0 || cambioElActual) avisar();
-  }, [videos, indiceActivo, activo, reproductores, coordinador, aplicarPapeles, aplicarPerfiles, avisar]);
+  }, [videos, indiceActivo, activo, reproductores, coordinador, aplicarPapeles, aplicarPerfiles, avisar, marcarActual]);
 
   // El reparto de buffer se reajusta en caliente con el estado del muro.
   useEffect(() => coordinador.suscribir(aplicarPerfiles), [coordinador, aplicarPerfiles]);
@@ -384,6 +397,19 @@ export function usePoolDeReproductores({
         if (v) fotogramas.current.add(`${id}|${v.uri}`);
         if (midiendo.current) medicionDeVideo.primerFotograma(id);
       },
+      activarYa: (indice) => {
+        if (!muroActivo.current) return false;
+        const i = ranuras.current.findIndex((x) => x.enVentana && x.indice === indice);
+        const r = ranuras.current[i];
+        if (!r?.id || cargando.current.has(i)) return false;
+        if (r.id !== idActivo.current) {
+          marcarActual(r.id);
+          aplicarPerfiles();
+          aplicarPapeles();
+          avisar();
+        }
+        return true;
+      },
       alternar: () => {
         const i = ranuraActiva();
         if (i < 0) return;
@@ -399,7 +425,7 @@ export function usePoolDeReproductores({
         });
       },
     }),
-    [reproductorDe, ranuraActiva],
+    [reproductorDe, ranuraActiva, marcarActual, aplicarPerfiles, aplicarPapeles, avisar],
   );
 }
 
