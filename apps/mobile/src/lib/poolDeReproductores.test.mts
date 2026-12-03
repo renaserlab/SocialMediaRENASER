@@ -214,14 +214,19 @@ test('asentar corrige una prediccion equivocada y tira su medicion', () => {
   });
 });
 
-test('la bandera: solo Android, en preview por el codigo, nunca en produccion por una variable', () => {
+test('la bandera: Android, iOS solo en preview, nunca en produccion por una variable', () => {
   const base = { modo: 'solo-preview' as const, entorno: undefined, plataforma: 'android', desarrollo: false };
   assert.equal(poolEncendido({ ...base, canal: 'production' }), false);
   assert.equal(poolEncendido({ ...base, canal: null }), false);
   assert.equal(poolEncendido({ ...base, canal: 'preview' }), true);
-  // Solo Android: ni web ni iOS (no probado; replaceAsync(null) no cancela en iOS).
+  // Web nunca.
   assert.equal(poolEncendido({ ...base, canal: 'preview', plataforma: 'web' }), false);
-  assert.equal(poolEncendido({ ...base, canal: 'preview', plataforma: 'ios' }), false);
+  // iOS: solo el canal `preview` (TestFlight), y el interruptor de emergencia manda.
+  assert.equal(poolEncendido({ ...base, canal: 'preview', plataforma: 'ios' }), true);
+  assert.equal(poolEncendido({ ...base, canal: 'preview', plataforma: 'ios', entorno: 'off' }), false);
+  assert.equal(poolEncendido({ ...base, modo: 'apagado', canal: 'preview', plataforma: 'ios' }), false);
+  assert.equal(poolEncendido({ ...base, canal: 'production', plataforma: 'ios' }), false);
+  assert.equal(poolEncendido({ ...base, canal: null, plataforma: 'ios', entorno: 'on', desarrollo: true }), false);
   assert.equal(poolEncendido({ ...base, modo: 'encendido', canal: 'production', plataforma: 'ios' }), false);
   // El interruptor de emergencia gana fuera de produccion.
   assert.equal(poolEncendido({ ...base, canal: 'preview', entorno: 'off' }), false);

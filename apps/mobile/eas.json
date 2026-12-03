@@ -63,9 +63,22 @@
         "EXPO_PUBLIC_MAX_UPLOAD_MB": "500",
         "EXPO_PUBLIC_FEATURE_LIVE": "on"
       }
+    },
+    "testflight": {
+      "extends": "production",
+      "channel": "preview"
     }
   },
   "submit": {
-    "production": {}
+    "production": {
+      "ios": {
+        "ascAppId": "6836636362"
+      }
+    },
+    "testflight": {
+      "ios": {
+        "ascAppId": "6836636362"
+      }
+    }
   }
 }

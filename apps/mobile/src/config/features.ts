@@ -72,7 +72,8 @@ export const FEATURE_LIVE = process.env.EXPO_PUBLIC_FEATURE_LIVE === 'on';
  * Cambia la pieza mas delicada del muro —quien crea y suelta los
  * reproductores—, asi que entra con interruptor y por etapas:
  *
- *  - Solo Android (ver `poolEncendido`: iOS no esta probado).
+ *  - Android; en iOS solo el canal `preview` de TestFlight, para probarlo
+ *    en un iPhone (ver `poolEncendido`).
  *  - `MODO_DEL_POOL` en el codigo: `solo-preview` lo enciende solo en los
  *    binarios del canal `preview` (se lee el canal del propio binario con
  *    expo-updates, no una variable: asi no hace falta tocar `eas.json`).
