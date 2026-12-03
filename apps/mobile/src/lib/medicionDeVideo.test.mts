@@ -135,6 +135,33 @@ test('deslizar mide desde el GESTO hasta que el siguiente reproduce, con sus esp
   assert.equal(segundo!.bytes, null);
 });
 
+test('un video adelantado que no llego a verse no deja tramo de deslizamiento', () => {
+  const b = banco();
+  const m = b.medicion;
+  m.videoActivo('v1', { hls: false });
+  m.reproduciendo('v1');
+  b.avanzar(5_000);
+  // El muro adelanta v2 al soltar, suena un momento, y la lista vuelve a v1.
+  m.inicioDeGesto();
+  b.avanzar(150);
+  m.videoActivo('v2', { hls: false });
+  b.avanzar(60);
+  m.reproduciendo('v2');
+  m.descartarActivo('v2');
+  m.videoActivo('v1', { hls: false });
+  m.reproduciendo('v1');
+  // Descartar otro id que no es el actual no hace nada.
+  m.descartarActivo('v9');
+  m.aSegundoPlano();
+
+  const tramos = b.lote().tramos;
+  assert.deepEqual(
+    tramos.map((t) => t.tipo),
+    ['primer_video', 'otro'],
+    'ni rastro de v2, y la vuelta a v1 no es un deslizamiento',
+  );
+});
+
 test('la carga inicial NO cuenta como espera, y un gesto viejo no es un deslizamiento', () => {
   const b = banco();
   const m = b.medicion;

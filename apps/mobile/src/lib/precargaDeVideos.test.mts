@@ -281,13 +281,16 @@ test('el muro usa la ventana nueva y reparte el buffer con el coordinador', () =
   const feed = leer('components/FeedVerticalDeVideos.tsx');
   assert.match(feed, /preload=\{activo && enVentanaDePrecarga\(index, indiceActivo, ES_WEB\)\}/);
   assert.match(feed, /coordinadorDePrecarga=\{ES_WEB \? undefined : coordinador\}/);
-  assert.match(feed, /onMomentumScrollEnd=\{coordinador\.finDeInercia\}/);
-  assert.match(feed, /drawDistance=\{ES_WEB \? altoDePagina : altoDePagina \* 2\}/);
+  assert.match(feed, /onMomentumScrollEnd=\{alTerminarInercia\}/);
+  assert.match(feed, /const alTerminarInercia = useCallback\([\s\S]{0,120}?coordinador\.finDeInercia\(\);/);
+  assert.match(feed, /onScrollEndDrag=\{alSoltar\}/);
+  assert.match(feed, /const alSoltar = useCallback\([\s\S]{0,120}?coordinador\.finDeArrastre\(\);/);
+  assert.match(feed, /drawDistance=\{ES_WEB \|\| CON_POOL \? altoDePagina : altoDePagina \* 2\}/);
 });
 
 test('la precarga nativa escucha al coordinador del muro y el activo le dice si reproduce', () => {
   const feed = leer('components/FeedVerticalDeVideos.tsx');
-  assert.match(feed, /usePrecargaDeVideos\(feed\.items, indiceActivo, activo, ES_WEB \? 1 : VECINOS_ADELANTE, coordinador\)/);
+  assert.match(feed, /usePrecargaDeVideos\(feed\.items, indiceActivo, activo, ES_WEB \|\| CON_POOL \? 1 : VECINOS_ADELANTE, coordinador\)/);
   const hook = leer('hooks/usePrecargaDeVideos.ts');
   assert.match(hook, /precargaLiberada/);
   assert.match(hook, /cola\.actualizar\(urls, \{ enEspera \}\)/);

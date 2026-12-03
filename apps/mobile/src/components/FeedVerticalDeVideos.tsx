@@ -7,6 +7,8 @@ import {
   StyleSheet,
   View,
   type LayoutChangeEvent,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FlashList } from '@shopify/flash-list';
@@ -15,11 +17,15 @@ import Feather from '@expo/vector-icons/Feather';
 import { CommentsSheet } from '@/components/CommentsSheet';
 import { ReaccionesSheet } from '@/components/ReaccionesSheet';
 import { ShortVideoItem, type ReelItem } from '@/components/ShortVideoItem';
+import { ProveedorDelPool } from '@/components/VideoDelPool';
+import type { PoolDeReproductores } from '@/hooks/usePoolDeReproductores';
+import { FEATURE_POOL_DE_REPRODUCTORES } from '@/config/features';
 import { Text } from '@/components/Text';
 import type { FeedDeVideos } from '@/hooks/useFeedDeVideos';
 import { usePrecargaDeVideos } from '@/hooks/usePrecargaDeVideos';
 import { haptics } from '@/lib/haptics';
 import { medicionDeVideo } from '@/lib/medicionDeVideoEnApp';
+import { paginaAlSoltar, paginaTrasElPrimerMovimiento } from '@/lib/poolDeReproductores';
 import { VECINOS_ADELANTE, crearCoordinadorDePrecarga, enVentanaDePrecarga } from '@/lib/precargaDeVideos';
 import { toast } from '@/lib/toast';
 import type { Superficie } from '@/repositories/RecommendationRepository';
@@ -40,6 +46,28 @@ const media = palette('dark');
  * buffer): alli el reproductor es un `<video>` y lo nuevo no se ha medido.
  */
 const ES_WEB = Platform.OS === 'web';
+
+/**
+ * Pool de tres reproductores (anterior, actual, siguiente) fuera de las
+ * celdas, detras de su interruptor (`config/features.ts`). Apagado, el muro es
+ * exactamente el de antes: un reproductor por celda en la ventana N-1..N+2.
+ */
+const CON_POOL = FEATURE_POOL_DE_REPRODUCTORES;
+
+/*
+  PAGINADO CON EL POOL, SOLO EN ANDROID.
+
+  Con `pagingEnabled` a secas, Android decide la pagina PREDICIENDO a donde
+  llegaria el lanzamiento (`smoothScrollAndSnap` de ReactScrollView): si la
+  prediccion no cruza la mitad de la pagina, vuelve a la misma. Un
+  deslizamiento corto o lento —y los de `adb input swipe` de 150-300 ms—
+  «rebotaba» y se quedaba en el mismo video (la mitad de los gestos en el
+  emulador). Con `snapToInterval` + `disableIntervalMomentum` la regla pasa a
+  ser la de TikTok: cualquier lanzamiento avanza UNA pagina en su direccion, y
+  sin lanzamiento va a la mas cercana. `decelerationRate="fast"` acorta el
+  asentado. iOS no lo necesita: su paginado nativo ya funciona asi.
+*/
+const PAGINADO_DE_UNO_EN_UNO = CON_POOL && Platform.OS === 'android';
 
 type Props = {
   feed: FeedDeVideos;
@@ -160,7 +188,11 @@ export function FeedVerticalDeVideos({
   // que la precarga nativa empieza despues de ellos, y solo cuando el activo ya
   // arranco con colchon (el coordinador lo dice). En la web no hay vecinos
   // extra, pero alli el hook no hace nada.
-  usePrecargaDeVideos(feed.items, indiceActivo, activo, ES_WEB ? 1 : VECINOS_ADELANTE, coordinador);
+  // Con el pool solo el SIGUIENTE tiene reproductor: la precarga en disco
+  // empieza en el N+2 y cubre la misma ventana de 5, sin bajar nada dos veces.
+  usePrecargaDeVideos(feed.items, indiceActivo, activo, ES_WEB || CON_POOL ? 1 : VECINOS_ADELANTE, coordinador);
+  /** Pool: desplazamiento al soltar, mientras falta saber a donde va la lista. */
+  const soltadoEn = useRef<number | null>(null);
   /*
     El dedo empieza a mover la lista. Es tambien el cero de la medicion de
     «deslizar al siguiente», que no cambia: se sigue llamando igual y en el
@@ -169,7 +201,97 @@ export function FeedVerticalDeVideos({
   const alEmpezarArrastre = useCallback(() => {
     medicionDeVideo.inicioDeGesto();
     coordinador.inicioDeArrastre();
+    // Con el pool: un arrastre nuevo anula lo pendiente del anterior.
+    soltadoEn.current = null;
   }, [coordinador]);
+
+  /*
+    Con el pool, el video nuevo pasa a ser el actual AL SOLTAR EL DEDO, no
+    cuando la lista termina de colocarse: su `play()` sale durante la
+    animacion de ajuste. Si al soltar no se sabe aun (ver `paginaAlSoltar`),
+    lo dice el primer movimiento de la lista despues (`onScroll`), un
+    fotograma mas tarde. Si se equivocara, el indice lo corrige
+    `onViewableItemsChanged` al detenerse, como siempre.
+  */
+  const paraSoltar = useRef({ indiceActivo, total: feed.items.length, altoDePagina: 0 });
+  paraSoltar.current = { indiceActivo, total: feed.items.length, altoDePagina: altoMedido ?? altura };
+  const pool = useRef<PoolDeReproductores | null>(null);
+  /*
+    El indice que ya se adelanto al pool y que React aun no tiene: si se
+    desliza otra vez antes de que la lista se asiente, se cuenta desde aqui y
+    no desde un indice que ya no es el que se ve.
+  */
+  const anticipado = useRef<number | null>(null);
+  useEffect(() => {
+    anticipado.current = null;
+  }, [indiceActivo]);
+  const paraDecidir = useCallback(
+    () => ({ ...paraSoltar.current, indiceActivo: anticipado.current ?? paraSoltar.current.indiceActivo }),
+    [],
+  );
+  const irA = useCallback((destino: number) => {
+    soltadoEn.current = null;
+    if (destino === (anticipado.current ?? paraSoltar.current.indiceActivo)) return;
+    /*
+      El `play()` sale ya, en este evento, sin pasar por React. El indice del
+      muro (y con el la rotacion del pool) lo pone `onViewableItemsChanged`
+      cuando la lista se asienta: redibujar la lista AHORA ocupaba el hilo de
+      JS justo cuando llega el aviso de «ya reproduce» y en plena animacion,
+      medido en el emulador (+100-300 ms). Si el video aun no esta en el pool,
+      se pide por el indice, como siempre.
+    */
+    if (pool.current?.activarYa(destino)) anticipado.current = destino;
+    else setIndiceActivo(destino);
+  }, []);
+  /*
+    LA PAGINA ASENTADA MANDA. Lo adelantado al soltar es una apuesta; si la
+    lista acaba en otra pagina (arrastrar mas de media y lanzar hacia atras),
+    el pool para lo adelantado y pone el de verdad. Se llama al pool aunque
+    el indice de React no cambie: en ese caso `setIndiceActivo` no hace nada y
+    sin esto seguiria sonando un video fuera de pantalla.
+  */
+  const asentarEnPool = useCallback((indice: number) => {
+    if (!CON_POOL) return;
+    anticipado.current = null;
+    pool.current?.asentar(indice);
+  }, []);
+  const alTerminarInercia = useCallback(
+    (evento: NativeSyntheticEvent<NativeScrollEvent>) => {
+      coordinador.finDeInercia();
+      if (!CON_POOL) return;
+      const { altoDePagina, total } = paraSoltar.current;
+      const y = evento.nativeEvent.contentOffset?.y;
+      if (!(altoDePagina > 0) || total <= 0 || typeof y !== 'number') return;
+      const indice = Math.min(Math.max(Math.round(y / altoDePagina), 0), total - 1);
+      asentarEnPool(indice);
+      setIndiceActivo(indice);
+    },
+    [coordinador, asentarEnPool],
+  );
+  const alSoltar = useCallback(
+    (evento: NativeSyntheticEvent<NativeScrollEvent>) => {
+      coordinador.finDeArrastre();
+      if (!CON_POOL) return;
+      const y = evento.nativeEvent.contentOffset?.y ?? Number.NaN;
+      const destino = paginaAlSoltar({ ...paraDecidir(), desplazamiento: y });
+      if (destino === null) soltadoEn.current = y;
+      else irA(destino);
+    },
+    [coordinador, irA, paraDecidir],
+  );
+  const alDesplazar = useCallback(
+    (evento: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const alSoltarEn = soltadoEn.current;
+      if (alSoltarEn === null) return;
+      const destino = paginaTrasElPrimerMovimiento({
+        ...paraDecidir(),
+        alSoltar: alSoltarEn,
+        ahora: evento.nativeEvent.contentOffset?.y ?? Number.NaN,
+      });
+      if (destino !== null) irA(destino);
+    },
+    [irA, paraDecidir],
+  );
 
   /*
     De donde viene lo que se esta viendo, en una referencia.
@@ -222,6 +344,7 @@ export function FeedVerticalDeVideos({
       const primero = viewableItems[0];
       if (!primero || typeof primero.index !== 'number') return;
       setIndiceActivo(primero.index);
+      asentarEnPool(primero.index);
 
       const id = primero.item?.id;
       if (!id || videoEnPantalla.current?.id === id) return;
@@ -387,66 +510,88 @@ export function FeedVerticalDeVideos({
           </Text>
         </View>
       ) : null}
-      <FlashList
-        data={feed.items}
-        keyExtractor={(item: ReelItem) => item.id}
-        renderItem={({ item, index }: { item: ReelItem; index: number }) => {
-          // Solo dentro de la ventana: fuera no hay reproductor y un numero
-          // cambiante redibujaria celdas que solo ensenan su poster.
-          const distancia =
-            !ES_WEB && activo && enVentanaDePrecarga(index, indiceActivo) ? index - indiceActivo : undefined;
-          return (
-          <ShortVideoItem
-            short={item}
-            /*
-              Un feed que no se esta viendo NO reproduce. Sin esto, al pasar a
-              "Siguiendo" el video de "Para ti" seguiria sonando por debajo.
-            */
-            active={activo && index === indiceActivo}
-            preload={activo && enVentanaDePrecarga(index, indiceActivo, ES_WEB)}
-            distanciaAlActivo={distancia}
-            coordinadorDePrecarga={ES_WEB ? undefined : coordinador}
-            height={altoDePagina}
-            muted={silenciado}
-            onToggleMuted={alCambiarSilencio}
-            onForcedMute={alForzarSilencio}
-            espacioInferior={espacioInferior}
-            alFallarVideo={feed.alFallarVideo}
-            alDescartar={descartarVideo}
-            alAbrirComentarios={abrirComentarios}
-            alVerReacciones={verReacciones}
-            medir
-          />
-          );
-        }}
-        pagingEnabled
-        // El siguiente se prepara con antelacion: montarlo justo al llegar deja
-        // un parpadeo en blanco que se percibe como un tiron. En telefonos son
-        // DOS pantallas, para que exista la celda N+2 de la ventana; las
-        // celdas de mas lejos solo pintan su poster.
-        drawDistance={ES_WEB ? altoDePagina : altoDePagina * 2}
-        showsVerticalScrollIndicator={false}
-        onViewableItemsChanged={onViewableItemsChanged}
-        // El cero de «deslizar al siguiente»: el dedo empieza a mover la
-        // lista. Funciones estables, sin estado ni render. Mientras dura el
-        // gesto (arrastre + inercia) los vecinos dejan de pedir mas datos.
-        onScrollBeginDrag={alEmpezarArrastre}
-        onScrollEndDrag={coordinador.finDeArrastre}
-        onMomentumScrollBegin={coordinador.inicioDeInercia}
-        onMomentumScrollEnd={coordinador.finDeInercia}
-        viewabilityConfig={viewabilityConfig}
-        onEndReached={feed.cargarMas}
-        onEndReachedThreshold={2}
-        refreshControl={
-          <RefreshControl
-            refreshing={refrescando}
-            onRefresh={refrescar}
-            tintColor={media.text}
-            colors={[media.text]}
-            progressBackgroundColor={media.background}
-          />
-        }
-      />
+      <EnvolturaDelPool
+        videos={feed.items}
+        indiceActivo={indiceActivo}
+        activo={activo}
+        silenciado={silenciado}
+        coordinador={coordinador}
+        medir
+        alFallarVideo={feed.alFallarVideo}
+        refDelPool={pool}
+      >
+        <FlashList
+          data={feed.items}
+          keyExtractor={(item: ReelItem) => item.id}
+          renderItem={({ item, index }: { item: ReelItem; index: number }) => {
+            // Solo dentro de la ventana: fuera no hay reproductor y un numero
+            // cambiante redibujaria celdas que solo ensenan su poster.
+            const distancia =
+              !ES_WEB && activo && enVentanaDePrecarga(index, indiceActivo) ? index - indiceActivo : undefined;
+            return (
+            <ShortVideoItem
+              short={item}
+              /*
+                Un feed que no se esta viendo NO reproduce. Sin esto, al pasar a
+                "Siguiendo" el video de "Para ti" seguiria sonando por debajo.
+              */
+              active={activo && index === indiceActivo}
+              preload={activo && enVentanaDePrecarga(index, indiceActivo, ES_WEB)}
+              distanciaAlActivo={distancia}
+              coordinadorDePrecarga={ES_WEB ? undefined : coordinador}
+              height={altoDePagina}
+              muted={silenciado}
+              onToggleMuted={alCambiarSilencio}
+              onForcedMute={alForzarSilencio}
+              espacioInferior={espacioInferior}
+              alFallarVideo={feed.alFallarVideo}
+              alDescartar={descartarVideo}
+              alAbrirComentarios={abrirComentarios}
+              alVerReacciones={verReacciones}
+              medir
+              conPool={CON_POOL}
+            />
+            );
+          }}
+          pagingEnabled
+          // El siguiente se prepara con antelacion: montarlo justo al llegar deja
+          // un parpadeo en blanco que se percibe como un tiron. En telefonos son
+          // DOS pantallas, para que exista la celda N+2 de la ventana; las
+          // celdas de mas lejos solo pintan su poster.
+          // Con el pool basta una pantalla: solo N-1..N+1 tienen video.
+          drawDistance={ES_WEB || CON_POOL ? altoDePagina : altoDePagina * 2}
+          {...(PAGINADO_DE_UNO_EN_UNO
+            ? {
+                snapToInterval: altoDePagina,
+                snapToAlignment: 'start' as const,
+                disableIntervalMomentum: true,
+                decelerationRate: 'fast' as const,
+              }
+            : null)}
+          showsVerticalScrollIndicator={false}
+          onViewableItemsChanged={onViewableItemsChanged}
+          // El cero de «deslizar al siguiente»: el dedo empieza a mover la
+          // lista. Funciones estables, sin estado ni render. Mientras dura el
+          // gesto (arrastre + inercia) los vecinos dejan de pedir mas datos.
+          onScrollBeginDrag={alEmpezarArrastre}
+          onScroll={CON_POOL ? alDesplazar : undefined}
+          onScrollEndDrag={alSoltar}
+          onMomentumScrollBegin={coordinador.inicioDeInercia}
+          onMomentumScrollEnd={alTerminarInercia}
+          viewabilityConfig={viewabilityConfig}
+          onEndReached={feed.cargarMas}
+          onEndReachedThreshold={2}
+          refreshControl={
+            <RefreshControl
+              refreshing={refrescando}
+              onRefresh={refrescar}
+              tintColor={media.text}
+              colors={[media.text]}
+              progressBackgroundColor={media.background}
+            />
+          }
+        />
+      </EnvolturaDelPool>
 
       <CommentsSheet
         postId={comentandoEn?.postId ?? null}
@@ -461,6 +606,16 @@ export function FeedVerticalDeVideos({
       />
     </View>
   );
+}
+
+/**
+ * El pool solo existe con su interruptor encendido. `CON_POOL` es constante
+ * durante toda la vida de la app, asi que el arbol nunca cambia de forma:
+ * apagado, la lista va sin envoltura y no se crea ningun reproductor de mas.
+ */
+function EnvolturaDelPool({ children, ...opciones }: React.ComponentProps<typeof ProveedorDelPool>) {
+  if (!CON_POOL) return <>{children}</>;
+  return <ProveedorDelPool {...opciones}>{children}</ProveedorDelPool>;
 }
 
 const styles = StyleSheet.create({

@@ -154,6 +154,13 @@ export type Medicion = {
   primerFotograma: (id: string) => void;
   reproduciendo: (id: string) => void;
   estado: (id: string, estado: EstadoDelReproductor) => void;
+  /**
+   * El video `id` se dio por actual y al final no llego a verse (el muro
+   * adelanto la pagina al soltar y la lista volvio). Su tramo no se guarda, y
+   * lo siguiente que se active ya no cuenta como deslizamiento: el gesto que
+   * habia no trajo ningun video nuevo.
+   */
+  descartarActivo: (id: string) => void;
   /** La app paso a segundo plano: se manda lo que haya, si no se mando ya. */
   aSegundoPlano: () => void;
   /** Lo que se mandaria ahora mismo. Para las pruebas y para depurar. */
@@ -413,6 +420,12 @@ export function crearMedicion(deps: DependenciasDeMedicion): Medicion {
         a.esperas += 1;
         a.esperandoDesde = deps.ahora();
       }
+    }),
+
+    descartarActivo: seguro((id: string) => {
+      if (activo?.id !== id) return;
+      activo = null;
+      gestoEn = null;
     }),
 
     aSegundoPlano: () => enviar(),

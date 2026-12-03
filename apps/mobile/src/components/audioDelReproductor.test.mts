@@ -176,10 +176,15 @@ test('el feed no monta reproductores cuando no le toca', () => {
 
   const celda = fuente('components/ShortVideoItem.tsx');
   assert.ok(
-    /\{active \|\| preload \?/.test(celda),
+    /: active \|\| preload \?/.test(celda),
     'La celda debe montar el reproductor solo dentro de la ventana activa; ' +
       'fuera de ella pinta el poster.',
   );
+
+  // Con el pool, el feed inactivo no tiene NINGUN reproductor: el motor (los
+  // tres useVideoPlayer) solo se monta con el feed activo.
+  const capa = fuente('components/VideoDelPool.tsx');
+  assert.ok(/\{activo \? <MotorDelPool /.test(capa), 'El motor del pool tiene que montarse solo con el feed activo.');
 });
 
 test('salir de la aplicacion tambien cuenta como no estar mirando', () => {
