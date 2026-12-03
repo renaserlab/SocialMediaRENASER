@@ -23,7 +23,7 @@ import { toast, toastConAccion, toastDeError } from '@/lib/toast';
 import { contadorOptimista, crearConsolidador } from '@/lib/intencionFinal';
 import { relacionDeVideo } from '@/lib/formaDelVideo';
 import { haptics } from '@/lib/haptics';
-import { bestVideoSource } from '@/lib/videoSource';
+import { fuenteDeVideo } from '@/lib/videoSource';
 import { useRequireAuth } from '@/hooks/useRequireAuth';
 import { PostRepository } from '@/repositories/PostRepository';
 import { ProfileRepository } from '@/repositories/ProfileRepository';
@@ -116,8 +116,8 @@ function PostCardBase({ post, onRemoved, visible, videoActive, videoPreload }: P
   useEffect(() => {
     if (visible === false) setVideoStarted(false);
   }, [visible]);
-  // HLS si el video esta transcodificado; MP4 optimizado/original si no.
-  const videoSource = post.mediaType === 'video' ? bestVideoSource(post) : null;
+  // La misma regla que el muro: MP4 del feed primero, HLS solo de respaldo.
+  const videoSource = post.mediaType === 'video' ? fuenteDeVideo(post) : null;
   /*
     Con que proporcion se dibuja la caja del video. Sale de las medidas que
     guarda `post_media` desde la migracion 0021; sin ellas, del 16:9 de siempre.

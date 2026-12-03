@@ -67,8 +67,8 @@ AsyncStorage · L3 disco expo-image (cacheKey estable) · L4 disco expo-video
 caché de firmas persistente (`services/storage.ts`), carga en dos fases y
 deduplicación (`loadFeed`), `cacheKey` estable en imágenes/posters, video del
 muro poster-first (el reproductor nace al pulsar play), shorts paginados con
-ventana de 3 reproductores, `bestVideoSource` (HLS → MP4 optimizado →
-original), metadata y poster generados en el dispositivo al subir
+ventana de 3 reproductores, `fuenteDeVideo` (MP4 del feed → HLS de
+respaldo → original, la misma regla en toda la app), metadata y poster generados en el dispositivo al subir
 (react-native-compressor: `getVideoMetaData` + `createVideoThumbnail`),
 compresión de video subida a 720p/2.5 Mbps explícitos, instrumentación con
 `EXPO_PUBLIC_PERFORMANCE_DEBUG=1` (`src/lib/perf.ts`).

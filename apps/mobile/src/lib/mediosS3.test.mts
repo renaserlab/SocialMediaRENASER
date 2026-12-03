@@ -139,6 +139,15 @@ describe('que URL se reproduce', () => {
     });
     assert.equal(elegirFuenteDeVideo({}, true), null);
   });
+
+  it('si el MP4 de la API es el del feed, se reproduce ese y no el HLS', () => {
+    const conFeed = {
+      streamUrl: `${API}/api/v1/media/m1/hls/master.m3u8?t=x`,
+      mediaUrl: filaS3.media_url,
+      mediaPath: 'videos/u1/m1/feed-720-v1.mp4',
+    };
+    assert.deepEqual(elegirFuenteDeVideo(conFeed, true), { uri: filaS3.media_url, isStream: false });
+  });
 });
 
 describe('lo que viaja al publicar', () => {

@@ -1,35 +1,27 @@
 /**
- * La decision de `bestVideoSource`, sin React Native.
+ * La regla de que fuente se reproduce, sin React Native.
  *
  * Vive aparte para poder probarla en Node (`elegirFuenteDeVideo.test.mts`):
- * `videoSource.ts` importa `Platform`, que no carga fuera de la app. La regla
- * no cambia con los videos en S3 (opcion B): el mapper ya deja en
- * `streamUrl`/`mediaUrl` las URLs que firmo la API, asi que aqui solo se elige
- * cual usar, igual que con Supabase.
+ * `videoSource.ts` importa `Platform`, que no carga fuera de la app. La app
+ * NO llama a esta funcion directamente: usa `fuenteDeVideo` de
+ * `videoSource.ts`, que le pone la plataforma y la memoria de calidad.
  *
- * CALIDADES (bandera de la API, apagada de fabrica). Si la publicacion trae
- * `variantes` —el mismo video en 480/560/720—, se reproduce la que diga
- * `elegir` (una vez por video, ver `elegirVariante.ts`), como MP4 progresivo
- * y antes que el HLS: un MP4 entra en la cache de disco de expo-video en iOS
- * y Android, y el HLS en iOS no. Sin variantes, exactamente lo de siempre.
+ * La regla no cambia con los videos en S3 (opcion B): el mapper ya deja en
+ * `streamUrl`/`mediaUrl`/`mediaPath` lo que firmo la API, asi que aqui solo
+ * se elige cual usar, igual que con Supabase.
  */
 import type { VarianteDeVideo } from './elegirVariante.ts';
 
-export function elegirFuenteDeVideo(
-  post: { streamUrl?: string; mediaUrl?: string; variantes?: readonly VarianteDeVideo[] },
-  esNativo: boolean,
-  elegir?: (variantes: readonly VarianteDeVideo[]) => VarianteDeVideo | null,
-): { uri: string; isStream: boolean; alto?: number } | null {
-  if (post.variantes && post.variantes.length > 0 && elegir) {
-    const variante = elegir(post.variantes);
-    if (variante) return { uri: variante.url, isStream: false, alto: variante.alto };
-  }
-  if (post.streamUrl && esNativo) {
-    return { uri: post.streamUrl, isStream: true };
-  }
-  if (post.mediaUrl) return { uri: post.mediaUrl, isStream: false };
-  return null;
-}
+/** Lo que hace falta de una publicacion para elegir su fuente. */
+export type PublicacionConVideo = {
+  streamUrl?: string;
+  mediaUrl?: string;
+  /** Ruta en Storage/S3 de `mediaUrl`; dice si es el MP4 del feed. */
+  mediaPath?: string;
+  variantes?: readonly VarianteDeVideo[];
+};
+
+export type FuenteDeVideo = { uri: string; isStream: boolean; alto?: number };
 
 /**
  * ¿Es `ruta` el MP4 derivado para el feed (`…/derived/<id>/feed.mp4` en
@@ -43,43 +35,49 @@ export function esMp4DelFeed(ruta: string | null | undefined): boolean {
 }
 
 /**
- * La fuente para el MURO DE INICIO: la misma eleccion, salvo que si iba a
- * ser HLS y existe el MP4 del feed, se reproduce ese MP4.
+ * Cadena de eleccion, de mejor a peor:
  *
- * POR QUE (medido el 24/11/2026 con el video «landing» de Darren Supa, uno de
- * los tres HLS que hay en Supabase). Arrancar un HLS de Supabase son tres
- * viajes encadenados: la lista maestra (0,45-0,8 s, la sirve la API y firma
- * cada segmento), la de la calidad (0,6 s) y el primer segmento, que casi
- * siempre FALLA la cache del CDN de Supabase (1,1-1,2 s solo hasta el primer
- * byte) porque cada lista trae firmas nuevas y la firma forma parte de la
- * clave de cache. Ademas ExoPlayer empieza en 360p y salta a 720p un par de
- * segundos despues (otra lista y otros segmentos): se ve borroso y luego
- * nitido. En el telefono de Luis: 2,2 / 2,2 / 4,1 s del gesto a reproducir.
+ *   1. Una de las `variantes` (480/560/720), si la API las manda (bandera
+ *      apagada de fabrica): la que diga `elegir`, una vez por video (ver
+ *      `elegirVariante.ts`). Tambien son MP4 del pipeline.
+ *   2. El MP4 del feed (`esMp4DelFeed`), en nativo y en web.
+ *   3. HLS, solo en nativo y solo como RESPALDO, cuando no hay MP4 del feed:
+ *      el original subido puede no tener el `moov` delante ni el audio
+ *      intercalado, y ahi el HLS arranca mejor. El <video> del navegador no
+ *      reproduce HLS salvo en Safari, por eso la web nunca lo usa.
+ *   4. `mediaUrl` tal cual (el original), ultimo recurso.
  *
- * El MP4 del feed de ese mismo video (720p, 2,5 Mbps, `moov` al principio y
- * audio intercalado) da su primer mega en 0,2-0,26 s, un solo pedido, y SI
- * entra en la cache de disco de expo-video y en la precarga nativa del
- * primer mega, que el HLS no tiene: volver a el no toca la red. Los MP4 del
- * mismo telefono arrancan en 0,52-0,65 s contando el deslizamiento.
+ * POR QUE EL MP4 ANTES QUE EL HLS (medido el 24/11/2026 con el video
+ * «landing» de Darren Supa). Arrancar un HLS de Supabase son tres viajes
+ * encadenados: la lista maestra (0,45-0,8 s, la firma la API), la de la
+ * calidad (0,6 s) y el primer segmento, que casi siempre falla la cache del
+ * CDN porque cada lista trae firmas nuevas (1,1-1,2 s al primer byte). Y
+ * ExoPlayer empieza en 360p y salta a 720p segundos despues: borroso y luego
+ * nitido. El MP4 del feed da su primer mega en 0,2 s en un solo pedido y SI
+ * entra en la cache de disco de expo-video, que el HLS no tiene en iOS.
+ * En el muro arrancaba en 0,87 s; la pagina de detalle, que seguia con HLS,
+ * tardaba 5,2 s con el mismo video. Por eso la regla es una sola para toda
+ * la app. Lo que se pierde es la calidad adaptativa en una red muy mala; el
+ * MP4 del feed esta acotado a 720p justamente para eso.
  *
- * Solo el muro, a proposito: ahi se cambia de video cada pocos segundos y
- * manda el arranque. Las publicaciones, cursos e historias siguen con lo de
- * siempre. Lo que se pierde es la calidad adaptativa en una red muy mala; el
- * MP4 del feed esta acotado a 720p justamente para el muro.
+ * `isStream` decide si conviene la cache de disco de expo-video: para MP4 si;
+ * para HLS no (no esta soportada en iOS y los segmentos ya son incrementales).
  */
-export function elegirFuenteDelMuro(
-  post: {
-    streamUrl?: string;
-    mediaUrl?: string;
-    mediaPath?: string;
-    variantes?: readonly VarianteDeVideo[];
-  },
+export function elegirFuenteDeVideo(
+  post: PublicacionConVideo,
   esNativo: boolean,
   elegir?: (variantes: readonly VarianteDeVideo[]) => VarianteDeVideo | null,
-): { uri: string; isStream: boolean; alto?: number } | null {
-  const fuente = elegirFuenteDeVideo(post, esNativo, elegir);
-  if (fuente?.isStream && post.mediaUrl && esMp4DelFeed(post.mediaPath)) {
+): FuenteDeVideo | null {
+  if (post.variantes && post.variantes.length > 0 && elegir) {
+    const variante = elegir(post.variantes);
+    if (variante) return { uri: variante.url, isStream: false, alto: variante.alto };
+  }
+  if (post.mediaUrl && esMp4DelFeed(post.mediaPath)) {
     return { uri: post.mediaUrl, isStream: false };
   }
-  return fuente;
+  if (post.streamUrl && esNativo) {
+    return { uri: post.streamUrl, isStream: true };
+  }
+  if (post.mediaUrl) return { uri: post.mediaUrl, isStream: false };
+  return null;
 }
