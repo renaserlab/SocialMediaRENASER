@@ -269,11 +269,13 @@ export type ModoDelPool = 'apagado' | 'solo-preview' | 'encendido';
 /**
  * ¿Va el pool encendido en esta app?
  *
- * - SOLO ANDROID. En la web el reproductor es un `<video>` y se queda como
- *   esta. En iOS no se ha probado, y en expo-video 3.0.16 `replaceAsync(null)`
- *   no cancela una carga en curso (`VideoPlayer.swift`): un video podria
- *   seguir cargando en una ranura ya vaciada. Encenderlo alli es un cambio de
- *   codigo, despues de probarlo en un iPhone.
+ * - En la web nunca: el reproductor es un `<video>` y se queda como esta.
+ * - En iOS SOLO en el canal `preview` (el build de TestFlight), para probarlo
+ *   en un iPhone antes de abrirlo a la gente: en expo-video 3.0.16
+ *   `replaceAsync(null)` no cancela una carga en curso (`VideoPlayer.swift`)
+ *   y un video podria seguir cargando en una ranura ya vaciada. En
+ *   `production` de iOS no lo enciende ni el `modo`: abrirlo alli es un cambio
+ *   de codigo, despues de validarlo en el iPhone.
  * - En el canal `production` SOLO lo enciende el codigo (`modo: 'encendido'`).
  *   Ninguna variable de entorno puede: un `eas update` lanzado desde una
  *   carpeta con un `.env` de pruebas no debe cambiar lo que ve la gente.
@@ -298,10 +300,11 @@ export function poolEncendido({
   /** `__DEV__`: bundle de desarrollo servido por Metro. */
   desarrollo: boolean;
 }): boolean {
-  if (plataforma !== 'android') return false;
-  if (canal === 'production') return modo === 'encendido';
+  if (plataforma !== 'android' && plataforma !== 'ios') return false;
   const valor = (entorno ?? '').trim().toLowerCase();
   if (valor === 'off') return false;
+  if (plataforma === 'ios') return canal === 'preview' && modo !== 'apagado';
+  if (canal === 'production') return modo === 'encendido';
   if (valor === 'on' && (desarrollo || !canal)) return true;
   if (modo === 'encendido') return true;
   if (modo === 'solo-preview') return canal === 'preview';

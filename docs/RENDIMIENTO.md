@@ -526,7 +526,7 @@ pedido) y sus segmentos ya iban firmados por ventana.
 **Paginado en Android (solo con el pool).** Se usa `snapToInterval` + `disableIntervalMomentum`. Con `pagingEnabled` a secas, un gesto corto rebotaba al mismo video, porque Android solo avanza si la *predicción* del lanzamiento cruza media página.
 
 **Bandera:** `FEATURE_POOL_DE_REPRODUCTORES` en `src/config/features.ts`.
-- Solo funciona en Android. iOS no está probado, y en expo-video 3.0.16 `replaceAsync(null)` no cancela una carga en curso.
+- Funciona en Android. En iOS solo se enciende en el canal `preview` (perfil `testflight` de `eas.json`, distribuido por TestFlight) para validarlo en un iPhone: en expo-video 3.0.16 `replaceAsync(null)` no cancela una carga en curso. En `production` de iOS sigue apagado hasta cambiar el código.
 - `MODO_DEL_POOL = 'solo-preview'` la enciende únicamente en los binarios del canal `preview`, leído con `expo-updates`.
 - En `production` solo la enciende `MODO_DEL_POOL = 'encendido'`. Ninguna variable de entorno puede encenderla ahí.
 - `EXPO_PUBLIC_POOL_DE_REPRODUCTORES=off` la apaga por OTA. Con `on` solo se enciende en `__DEV__` o en un build local sin canal.
